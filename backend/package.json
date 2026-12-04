@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "db:init": "node setupDb.js"
+    "db:init": "node setupDb.js",
+    "test": "node --test tests/unit/*.test.js tests/integration/*.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

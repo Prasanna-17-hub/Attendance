@@ -1,12 +1,15 @@
-import { initializeDatabase, pool } from './db.js';
+import { closeDatabase, getActiveDatabaseName, initializeDatabase, query } from './src/config/database.js';
+import { logger } from './src/utils/logger.js';
 
 try {
   await initializeDatabase();
-  const { rows } = await pool.query('SELECT COUNT(*)::int AS count FROM students');
-  console.log(`Setup complete. Students in roster: ${rows[0].count}`);
+  const { rows } = await query('SELECT COUNT(*)::int AS count FROM students');
+  logger.info(
+    `Setup complete in "${getActiveDatabaseName()}". Students in roster: ${rows[0].count}`
+  );
 } catch (err) {
-  console.error('Database initialization failed:', err.message);
+  logger.error('Database initialization failed', { err });
   process.exitCode = 1;
 } finally {
-  await pool.end();
+  await closeDatabase().catch(() => {});
 }
