@@ -55,17 +55,18 @@ export async function saveN8nSettings(settings) {
 }
 
 async function request(path, options = {}) {
+  const { timeoutMs = 8000, headers, ...fetchOptions } = options;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const response = await fetch(`${currentBaseUrl}${path}`, {
       headers: {
         'Content-Type': 'application/json',
-        ...(options.headers || {})
+        ...(headers || {})
       },
       signal: controller.signal,
-      ...options
+      ...fetchOptions
     });
 
     const data = await response.json().catch(() => null);
@@ -156,6 +157,7 @@ export const mobileApi = {
   sendHodReport({ date, hodEmail, webhookUrl, teacherName, department = 'CSBS' }) {
     return request('/attendance/send-hod', {
       method: 'POST',
+      timeoutMs: 35000,
       body: JSON.stringify({ date, hodEmail, webhookUrl, teacherName, department })
     });
   }

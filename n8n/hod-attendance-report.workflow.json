@@ -1,0 +1,335 @@
+{
+  "name": "Attendance Report (Webhook + NeonDB -> HOD / Incharge)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hod-attendance-report",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "b1f6a4b0-1111-4a01-9001-000000000001",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -680,
+        64
+      ],
+      "webhookId": "hod-attendance-report-webhook"
+    },
+    {
+      "parameters": {},
+      "id": "b1f6a4b0-1111-4a01-9001-000000000002",
+      "name": "When clicking ‘Execute workflow’",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = 'Asia/Kolkata';\nconst nowLocal = $now.setZone(tz);\nconst defaultDate = nowLocal.toFormat('yyyy-MM-dd');\nconst defaultHodEmail = 'gk.pikachu17@gmail.com';\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n\nfunction parseEmailList(rawValue, fieldName) {\n  if (!rawValue) return [];\n  const items = Array.isArray(rawValue) ? rawValue : String(rawValue).split(',');\n  const result = [];\n  for (const item of items) {\n    const email = String(item || '').trim();\n    if (!email) continue;\n    if (!emailRegex.test(email)) {\n      throw new Error('Invalid email address in ' + fieldName + ': ' + email);\n    }\n    result.push(email);\n  }\n  return result;\n}\n\nfunction dedupeEmails(list) {\n  const seen = new Set();\n  const out = [];\n  for (const email of list) {\n    const key = email.toLowerCase();\n    if (!seen.has(key)) {\n      seen.add(key);\n      out.push(email);\n    }\n  }\n  return out;\n}\n\nconst input = $json || {};\nconst query = input.query && typeof input.query === 'object' ? input.query : {};\nconst body = input.body && typeof input.body === 'object' ? input.body : {};\nconst raw = Object.keys(body).length > 0 || Object.keys(query).length > 0 ? { ...query, ...body } : input;\n\nconst rawDate = typeof raw.date === 'string' ? raw.date.trim() : '';\nconst reportDate = rawDate || defaultDate;\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(reportDate)) {\n  throw new Error('Invalid date format. Expected YYYY-MM-DD, received: ' + reportDate);\n}\n\nconst [year, month, day] = reportDate.split('-').map(Number);\nconst utcCheck = new Date(Date.UTC(year, month - 1, day));\nif (\n  utcCheck.getUTCFullYear() !== year ||\n  utcCheck.getUTCMonth() !== month - 1 ||\n  utcCheck.getUTCDate() !== day\n) {\n  throw new Error('Invalid calendar date: ' + reportDate);\n}\n\nconst department = typeof raw.department === 'string' ? raw.department.trim().toUpperCase() : '';\nif (department.length > 30) {\n  throw new Error('department must be at most 30 characters');\n}\n\nconst hodEmails = parseEmailList(raw.hodEmail ?? raw.hod_email, 'hodEmail');\nconst inchargeEmails = parseEmailList(\n  raw.inchargeEmail ?? raw.incharge_email ?? raw.classInchargeEmail ?? raw.advisorEmail,\n  'inchargeEmail'\n);\nconst genericEmails = parseEmailList(\n  raw.recipientEmail ?? raw.recipient_email ?? raw.to ?? raw.email,\n  'recipientEmail'\n);\n\nconst rawRole = String(\n  raw.recipientRole ?? raw.recipient_role ?? raw.recipientType ?? raw.recipient_type ?? raw.sendTo ?? raw.role ?? ''\n)\n  .trim()\n  .toLowerCase();\n\nlet recipientRole = 'hod';\nlet recipients = [];\n\nif (rawRole === 'incharge' || rawRole === 'class_incharge' || rawRole === 'advisor') {\n  recipientRole = 'incharge';\n  recipients = dedupeEmails([...inchargeEmails, ...genericEmails]);\n  if (recipients.length === 0) {\n    throw new Error('inchargeEmail (or email) is required when recipientRole is incharge');\n  }\n} else if (rawRole === 'both' || rawRole === 'all') {\n  recipientRole = 'both';\n  recipients = dedupeEmails([...hodEmails, ...inchargeEmails, ...genericEmails]);\n  if (recipients.length === 0) {\n    recipients = [defaultHodEmail];\n  }\n} else if (rawRole === 'hod') {\n  recipientRole = 'hod';\n  recipients = dedupeEmails([...hodEmails, ...genericEmails]);\n  if (recipients.length === 0) {\n    recipients = [defaultHodEmail];\n  }\n} else {\n  if (hodEmails.length > 0 && inchargeEmails.length > 0) {\n    recipientRole = 'both';\n    recipients = dedupeEmails([...hodEmails, ...inchargeEmails, ...genericEmails]);\n  } else if (inchargeEmails.length > 0) {\n    recipientRole = 'incharge';\n    recipients = dedupeEmails([...inchargeEmails, ...genericEmails]);\n  } else if (hodEmails.length > 0) {\n    recipientRole = 'hod';\n    recipients = dedupeEmails([...hodEmails, ...genericEmails]);\n  } else if (genericEmails.length > 0) {\n    recipientRole = 'hod';\n    recipients = dedupeEmails(genericEmails);\n  } else {\n    recipientRole = 'hod';\n    recipients = [defaultHodEmail];\n  }\n}\n\nconst roleLabels = {\n  hod: 'HOD',\n  incharge: 'Class Incharge',\n  both: 'HOD & Class Incharge'\n};\nconst recipientLabel = roleLabels[recipientRole];\nconst toEmails = recipients.join(', ');\n\nconst recipientName = typeof (raw.recipientName ?? raw.recipient_name) === 'string'\n  ? String(raw.recipientName ?? raw.recipient_name).trim()\n  : '';\nconst teacherName = typeof (raw.teacherName ?? raw.submittedBy) === 'string'\n  ? String(raw.teacherName ?? raw.submittedBy).trim()\n  : '';\nconst note = typeof (raw.note ?? raw.remarks ?? raw.customMessage) === 'string'\n  ? String(raw.note ?? raw.remarks ?? raw.customMessage).trim()\n  : '';\nconst includePresentList = raw.includePresentList === true || String(raw.includePresentList).toLowerCase() === 'true';\n\nconst [y, m, d] = reportDate.split('-');\nconst displayDate = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d))).toLocaleDateString('en-IN', {\n  weekday: 'long',\n  day: '2-digit',\n  month: 'long',\n  year: 'numeric',\n  timeZone: 'UTC'\n});\n\nreturn [\n  {\n    json: {\n      reportDate,\n      displayDate,\n      department,\n      recipientRole,\n      recipientLabel,\n      recipientName,\n      recipients,\n      toEmails,\n      teacherName,\n      note,\n      includePresentList\n    }\n  }\n];"
+      },
+      "id": "b1f6a4b0-1111-4a01-9001-000000000003",
+      "name": "Validate & Normalize Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -432,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  s.roll_number,\n  s.name,\n  s.department,\n  $1::date::text AS attendance_date,\n  COALESCE(a.status, 'Absent') AS status,\n  CASE\n    WHEN a.id IS NULL THEN 'Not Marked / Unscanned'\n    WHEN a.status = 'Absent' THEN 'Marked Absent (' || a.method || ')'\n    ELSE 'Checked In (' || a.method || ')'\n  END AS remarks,\n  a.checked_in_at,\n  a.method,\n  COUNT(a.id) OVER()::int AS marked_count\nFROM students s\nLEFT JOIN attendance a\n  ON a.roll_number = s.roll_number\n AND a.attendance_date = $1::date\nWHERE ($2::text = '' OR UPPER(s.department) = UPPER($2::text))\nORDER BY s.department ASC, s.roll_number ASC;",
+        "options": {
+          "queryReplacement": "={{ [$json.reportDate, $json.department] }}"
+        }
+      },
+      "id": "b1f6a4b0-1111-4a01-9001-000000000004",
+      "name": "Fetch Attendance from NeonDB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -192,
+        160
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "postgres": {
+          "id": "eQOrjoxbgFBK7W2y",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = 'Asia/Kolkata';\nconst generatedAt = $now.setZone(tz).toFormat('dd LLL yyyy, hh:mm a') + ' IST';\nconst reqMeta = $('Validate & Normalize Request').first().json;\nconst reportDate = reqMeta.reportDate;\nconst displayDate = reqMeta.displayDate;\nconst departmentFilter = reqMeta.department || 'ALL';\nconst recipientRole = reqMeta.recipientRole;\nconst recipientLabel = reqMeta.recipientLabel;\nconst recipientName = reqMeta.recipientName;\nconst recipients = reqMeta.recipients;\nconst toEmails = reqMeta.toEmails;\nconst teacherName = reqMeta.teacherName;\nconst note = reqMeta.note;\nconst includePresentList = Boolean(reqMeta.includePresentList);\n\nfunction esc(value) {\n  return String(value ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n}\n\nfunction csvCell(value) {\n  let str = String(value ?? '');\n  if (/^[=+\\-@\\t\\r]/.test(str)) {\n    str = \"'\" + str;\n  }\n  return '\"' + str.replace(/\"/g, '\"\"') + '\"';\n}\n\nconst greeting = recipientName ? 'Dear ' + esc(recipientName) + ',' : 'Dear ' + esc(recipientLabel) + ',';\nconst noteHtml = note\n  ? '<p style=\"background:#eff6ff;border-left:4px solid #2563eb;padding:10px 12px;margin:12px 0\"><b>Note:</b> ' + esc(note) + '</p>'\n  : '';\nconst submittedByLine = teacherName ? '<br><b>Submitted By:</b> ' + esc(teacherName) : '';\n\nconst rows = $input\n  .all()\n  .map((item) => item.json)\n  .filter((row) => row && row.roll_number);\n\nconst wrapStart = '<div style=\"font-family:Arial,Helvetica,sans-serif;color:#1f2937;max-width:760px;line-height:1.5\">';\nconst wrapEnd =\n  '<p style=\"font-size:12px;color:#6b7280;margin-top:24px;border-top:1px solid #e5e7eb;padding-top:12px\">Automated Attendance Report • Recipient Role: ' +\n  esc(recipientLabel) +\n  ' • Generated at ' +\n  esc(generatedAt) +\n  '</p></div>';\n\nif (rows.length === 0) {\n  const html =\n    wrapStart +\n    '<h2 style=\"color:#b45309;margin-bottom:8px\">Attendance Report - ' + esc(displayDate) + '</h2>' +\n    '<p>' + greeting + '</p>' +\n    noteHtml +\n    '<p>No students matched in NeonDB for <b>' + esc(departmentFilter) + '</b> on <b>' + esc(reportDate) + '</b>. Please verify the student roster.</p>' +\n    wrapEnd;\n\n  return [\n    {\n      json: {\n        reportDate,\n        department: departmentFilter,\n        recipientRole,\n        recipientLabel,\n        recipients,\n        toEmails,\n        reportStatus: 'no_students',\n        totalStudents: 0,\n        presentCount: 0,\n        absentCount: 0,\n        attendancePercentage: 0,\n        absenteeRollNumbers: [],\n        absentees: [],\n        hasAttachment: false,\n        subject: '[' + recipientLabel + '] Attendance Report - ' + reportDate + ' (' + departmentFilter + ') - No students found',\n        html\n      }\n    }\n  ];\n}\n\nconst markedCount = Number(rows[0].marked_count || 0);\nif (markedCount === 0) {\n  const html =\n    wrapStart +\n    '<h2 style=\"color:#b45309;margin-bottom:8px\">Attendance Not Marked Yet - ' + esc(displayDate) + '</h2>' +\n    '<p>' + greeting + '</p>' +\n    noteHtml +\n    '<p>Attendance has not been recorded yet for <b>' + esc(departmentFilter) + '</b> on <b>' + esc(reportDate) + '</b> (0 of ' + rows.length + ' students marked).</p>' +\n    '<p>Please verify if scanning has started or if today is a holiday.</p>' +\n    wrapEnd;\n\n  return [\n    {\n      json: {\n        reportDate,\n        department: departmentFilter,\n        recipientRole,\n        recipientLabel,\n        recipients,\n        toEmails,\n        reportStatus: 'not_marked',\n        totalStudents: rows.length,\n        presentCount: 0,\n        absentCount: 0,\n        attendancePercentage: 0,\n        absenteeRollNumbers: [],\n        absentees: [],\n        hasAttachment: false,\n        subject: '[' + recipientLabel + '] Attendance Not Marked Yet - ' + reportDate + ' (' + departmentFilter + ')',\n        html\n      }\n    }\n  ];\n}\n\nconst presentees = [];\nconst absentees = [];\nconst deptStats = {};\n\nfor (const r of rows) {\n  const dept = String(r.department || 'CSBS').trim() || 'CSBS';\n  if (!deptStats[dept]) {\n    deptStats[dept] = { department: dept, total: 0, presentCount: 0, absentCount: 0 };\n  }\n  deptStats[dept].total += 1;\n\n  const isPresent = String(r.status || '').trim().toLowerCase() === 'present';\n  if (isPresent) {\n    deptStats[dept].presentCount += 1;\n    presentees.push({\n      rollNumber: r.roll_number,\n      name: r.name,\n      department: dept,\n      checkedInAt: r.checked_in_at || null\n    });\n  } else {\n    deptStats[dept].absentCount += 1;\n    absentees.push({\n      rollNumber: r.roll_number,\n      name: r.name,\n      department: dept,\n      remarks: r.remarks || 'Not Marked / Unscanned'\n    });\n  }\n}\n\nconst totalStudents = rows.length;\nconst presentCount = presentees.length;\nconst absentCount = absentees.length;\nconst attendancePercentage = totalStudents > 0 ? Math.round((presentCount / totalStudents) * 1000) / 10 : 0;\nconst absenteeRollNumbers = absentees.map((a) => a.rollNumber);\n\nconst summaryCards =\n  '<table style=\"border-collapse:collapse;width:100%;margin:16px 0;font-size:14px\">' +\n  '<tr>' +\n  '<td style=\"padding:12px;border:1px solid #e5e7eb;background:#f9fafb;width:25%\"><div style=\"font-size:12px;color:#6b7280\">Total Students</div><div style=\"font-size:20px;font-weight:bold;color:#111827\">' + totalStudents + '</div></td>' +\n  '<td style=\"padding:12px;border:1px solid #e5e7eb;background:#ecfdf5;width:25%\"><div style=\"font-size:12px;color:#065f46\">Presentees</div><div style=\"font-size:20px;font-weight:bold;color:#047857\">' + presentCount + '</div></td>' +\n  '<td style=\"padding:12px;border:1px solid #e5e7eb;background:#fef2f2;width:25%\"><div style=\"font-size:12px;color:#991b1b\">Absentees</div><div style=\"font-size:20px;font-weight:bold;color:#b91c1c\">' + absentCount + '</div></td>' +\n  '<td style=\"padding:12px;border:1px solid #e5e7eb;background:#eff6ff;width:25%\"><div style=\"font-size:12px;color:#1e40af\">Attendance %</div><div style=\"font-size:20px;font-weight:bold;color:#1d4ed8\">' + attendancePercentage + '%</div></td>' +\n  '</tr>' +\n  '</table>';\n\nconst deptKeys = Object.keys(deptStats).sort();\nlet deptTable = '';\nif (deptKeys.length > 1) {\n  const deptRows = deptKeys\n    .map((k) => {\n      const d = deptStats[k];\n      return (\n        '<tr>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db\">' + esc(d.department) + '</td>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db\">' + d.total + '</td>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db;color:#047857;font-weight:bold\">' + d.presentCount + '</td>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db;color:#b91c1c;font-weight:bold\">' + d.absentCount + '</td>' +\n        '</tr>'\n      );\n    })\n    .join('');\n\n  deptTable =\n    '<h3 style=\"color:#1e3a8a;margin-top:20px;margin-bottom:8px\">Department Summary</h3>' +\n    '<table style=\"border-collapse:collapse;width:100%;font-size:14px;margin-bottom:16px\">' +\n    '<thead><tr style=\"background:#1e3a8a;color:#ffffff\">' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Department</th>' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Total</th>' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Present</th>' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Absent</th>' +\n    '</tr></thead><tbody>' + deptRows + '</tbody></table>';\n}\n\nlet absenteeSection = '';\nlet binaryOutput;\n\nif (absentCount === 0) {\n  absenteeSection =\n    '<p style=\"background:#ecfdf5;border-left:4px solid #059669;padding:12px;margin-top:16px\">All <b>' +\n    totalStudents +\n    '</b> students are present today (0 absentees).</p>';\n} else {\n  const rollListHtml =\n    '<p style=\"background:#fef2f2;border-left:4px solid #dc2626;padding:12px;margin:16px 0\"><b>Absentee Roll Numbers (' +\n    absentCount +\n    '):</b><br>' +\n    absenteeRollNumbers.map(esc).join(', ') +\n    '</p>';\n\n  const tableRows = absentees\n    .map((s, idx) => {\n      const bg = idx % 2 === 1 ? '#f9fafb' : '#ffffff';\n      return (\n        '<tr style=\"background:' + bg + '\">' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db\">' + (idx + 1) + '</td>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db;font-family:monospace;font-weight:bold\">' + esc(s.rollNumber) + '</td>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db\">' + esc(s.name) + '</td>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db\">' + esc(s.department) + '</td>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db\">' + esc(s.remarks) + '</td>' +\n        '</tr>'\n      );\n    })\n    .join('');\n\n  absenteeSection =\n    rollListHtml +\n    '<h3 style=\"color:#991b1b;margin-bottom:8px\">Absentee Details (CSV attached)</h3>' +\n    '<table style=\"border-collapse:collapse;width:100%;font-size:14px\">' +\n    '<thead><tr style=\"background:#1e3a8a;color:#ffffff\">' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">#</th>' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Roll Number</th>' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Student Name</th>' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Department</th>' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Status / Remarks</th>' +\n    '</tr></thead><tbody>' + tableRows + '</tbody></table>';\n\n  const csvHeader = ['S.No', 'Roll Number', 'Student Name', 'Department', 'Date', 'Status', 'Remarks']\n    .map(csvCell)\n    .join(',');\n  const csvLines = absentees.map((s, idx) =>\n    [idx + 1, s.rollNumber, s.name, s.department, reportDate, 'Absent', s.remarks].map(csvCell).join(',')\n  );\n  const csvContent = [csvHeader, ...csvLines].join('\\n');\n  const fileName = 'absentees_' + reportDate + (departmentFilter !== 'ALL' ? '_' + departmentFilter : '') + '.csv';\n  const binaryData = await this.helpers.prepareBinaryData(\n    Buffer.from(csvContent, 'utf-8'),\n    fileName,\n    'text/csv'\n  );\n  binaryOutput = { data: binaryData };\n}\n\nlet presentSection = '';\nif (includePresentList && presentCount > 0) {\n  const presentRows = presentees\n    .map((s, idx) => {\n      const bg = idx % 2 === 1 ? '#f9fafb' : '#ffffff';\n      return (\n        '<tr style=\"background:' + bg + '\">' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db\">' + (idx + 1) + '</td>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db;font-family:monospace;font-weight:bold\">' + esc(s.rollNumber) + '</td>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db\">' + esc(s.name) + '</td>' +\n        '<td style=\"padding:8px;border:1px solid #d1d5db\">' + esc(s.department) + '</td>' +\n        '</tr>'\n      );\n    })\n    .join('');\n\n  presentSection =\n    '<h3 style=\"color:#065f46;margin-top:20px;margin-bottom:8px\">Presentees (' + presentCount + ')</h3>' +\n    '<table style=\"border-collapse:collapse;width:100%;font-size:14px\">' +\n    '<thead><tr style=\"background:#065f46;color:#ffffff\">' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">#</th>' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Roll Number</th>' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Student Name</th>' +\n    '<th style=\"padding:8px;border:1px solid #d1d5db;text-align:left\">Department</th>' +\n    '</tr></thead><tbody>' + presentRows + '</tbody></table>';\n}\n\nconst html =\n  wrapStart +\n  '<h2 style=\"color:#1e3a8a;margin-bottom:4px\">Daily Attendance Summary</h2>' +\n  '<p style=\"margin-top:0;color:#4b5563\"><b>Date:</b> ' + esc(displayDate) + ' (' + esc(reportDate) + ')<br><b>Department:</b> ' + esc(departmentFilter) + submittedByLine + '</p>' +\n  '<p>' + greeting + '</p>' +\n  noteHtml +\n  '<p>Please find today\\'s attendance summary below:</p>' +\n  summaryCards +\n  deptTable +\n  absenteeSection +\n  presentSection +\n  wrapEnd;\n\nconst subject =\n  absentCount === 0\n    ? '[' + recipientLabel + '] Attendance Report - ' + reportDate + ' (' + departmentFilter + ') - All ' + totalStudents + ' Present'\n    : '[' + recipientLabel + '] Attendance Report - ' + reportDate + ' (' + departmentFilter + ') - ' + presentCount + ' Present, ' + absentCount + ' Absent';\n\nconst resultItem = {\n  json: {\n    reportDate,\n    department: departmentFilter,\n    recipientRole,\n    recipientLabel,\n    recipients,\n    toEmails,\n    reportStatus: absentCount === 0 ? 'all_present' : 'absentees_found',\n    totalStudents,\n    presentCount,\n    absentCount,\n    attendancePercentage,\n    absenteeRollNumbers,\n    absentees,\n    hasAttachment: absentCount > 0,\n    subject,\n    html\n  }\n};\n\nif (binaryOutput) {\n  resultItem.binary = binaryOutput;\n}\n\nreturn [resultItem];"
+      },
+      "id": "b1f6a4b0-1111-4a01-9001-000000000005",
+      "name": "Build Attendance Email & CSV",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        80,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b1f6a4b0-cond-0001",
+              "leftValue": "={{ $json.hasAttachment }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1f6a4b0-1111-4a01-9001-000000000006",
+      "name": "Has Absentees CSV?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        336,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.toEmails }}",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Attendance System",
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {
+                "property": "data"
+              }
+            ]
+          }
+        }
+      },
+      "id": "b1f6a4b0-1111-4a01-9001-000000000007",
+      "name": "Send Email (With Absentees CSV)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        592,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.toEmails }}",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Attendance System"
+        }
+      },
+      "id": "b1f6a4b0-1111-4a01-9001-000000000008",
+      "name": "Send Email (Summary Only)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        592,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const report = $('Build Attendance Email & CSV').first().json;\nreturn [\n  {\n    json: {\n      success: true,\n      status: 'ok',\n      message: 'Email sent to ' + report.recipientLabel + ' (' + report.toEmails + ') — ' + report.presentCount + ' present, ' + report.absentCount + ' absent',\n      reportDate: report.reportDate,\n      department: report.department,\n      recipientRole: report.recipientRole,\n      recipientLabel: report.recipientLabel,\n      recipients: report.recipients,\n      toEmails: report.toEmails,\n      reportStatus: report.reportStatus,\n      totalStudents: report.totalStudents,\n      presentCount: report.presentCount,\n      absentCount: report.absentCount,\n      attendancePercentage: report.attendancePercentage,\n      absenteeRollNumbers: report.absenteeRollNumbers,\n      absentees: report.absentees,\n      attachmentIncluded: report.hasAttachment,\n      emailSent: true,\n      emailMessageId: $json.id || null\n    }\n  }\n];"
+      },
+      "id": "b1f6a4b0-1111-4a01-9001-000000000009",
+      "name": "Build Webhook Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Validate & Normalize Request').first().json.toEmails }}",
+        "subject": "=[{{ $('Validate & Normalize Request').first().json.recipientLabel }}] Attendance Report Delayed - {{ $('Validate & Normalize Request').first().json.reportDate }} - Database Unavailable",
+        "message": "=<div style=\"font-family:Arial,Helvetica,sans-serif\"><h2 style=\"color:#b91c1c\">Attendance Database Unavailable</h2><p>Dear {{ $('Validate & Normalize Request').first().json.recipientLabel }},</p><p>The attendance report for <b>{{ $('Validate & Normalize Request').first().json.reportDate }}</b> could not be generated because NeonDB failed to respond after 3 attempts.</p><p><b>Error:</b> {{ JSON.stringify($json).slice(0, 500) }}</p></div>",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Attendance System"
+        }
+      },
+      "id": "b1f6a4b0-1111-4a01-9001-000000000010",
+      "name": "Alert DB Unavailable",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        80,
+        320
+      ],
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const reqMeta = $('Validate & Normalize Request').first().json;\nreturn [\n  {\n    json: {\n      success: false,\n      reportDate: reqMeta.reportDate,\n      department: reqMeta.department || 'ALL',\n      recipientRole: reqMeta.recipientRole,\n      toEmails: reqMeta.toEmails,\n      error: 'Failed to fetch attendance records from NeonDB after 3 attempts'\n    }\n  }\n];"
+      },
+      "id": "b1f6a4b0-1111-4a01-9001-000000000011",
+      "name": "Build Error Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        336,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validate & Normalize Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Validate & Normalize Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Normalize Request": {
+      "main": [
+        [
+          {
+            "node": "Fetch Attendance from NeonDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Attendance from NeonDB": {
+      "main": [
+        [
+          {
+            "node": "Build Attendance Email & CSV",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert DB Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Attendance Email & CSV": {
+      "main": [
+        [
+          {
+            "node": "Has Absentees CSV?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Absentees CSV?": {
+      "main": [
+        [
+          {
+            "node": "Send Email (With Absentees CSV)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Email (Summary Only)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email (With Absentees CSV)": {
+      "main": [
+        [
+          {
+            "node": "Build Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email (Summary Only)": {
+      "main": [
+        [
+          {
+            "node": "Build Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert DB Unavailable": {
+      "main": [
+        [
+          {
+            "node": "Build Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "b40278e6c6dd0b98c8d2c7412126440c4b80c70a48ede69f703d18e49a5e8df0"
+  }
+}
