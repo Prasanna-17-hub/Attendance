@@ -90,3 +90,15 @@ backend/
 - `POST /api/attendance/scan` — Mark attendance from scanner payload
 - `PATCH /api/attendance` — Manual Present/Absent toggle
 - `POST /api/attendance/sync` — Transactional offline attendance sync
+- `POST /api/attendance/send-hod` — Sends date-wise Present & Absent lists to the configured n8n webhook for HOD Gmail delivery
+
+## n8n Workflow (HOD Gmail) Setup
+
+1. Create an n8n workflow with a **Webhook** trigger (`GET`, matching `N8N_WEBHOOK_METHOD=GET`) connected to a **Gmail (Send a message)** node.
+2. Copy the n8n Webhook URL into `N8N_WEBHOOK_URL` in `backend/.env` (or enter it in the **Send to HOD** settings popup inside the mobile app).
+3. In the n8n **Gmail** node, map query fields:
+   - **To:** `{{$json.query.hodEmail}}` (or your HOD Gmail address)
+   - **Subject:** `{{$json.query.emailSubject}}`
+   - **Email Type:** `HTML`
+   - **Message:** `{{$json.query.emailHtml}}`
+   *(You can also use `{{$json.query.present}}`, `{{$json.query.absent}}`, `{{$json.query.presentRolls}}`, `{{$json.query.absentRolls}}`, or `{{$json.query.emailText}}`.)*

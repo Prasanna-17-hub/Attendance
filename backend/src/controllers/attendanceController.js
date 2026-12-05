@@ -24,6 +24,12 @@ export function createAttendanceController(service = defaultAttendanceService) {
     syncAttendance: asyncHandler(async (req, res) => {
       const result = await service.syncAttendance(req.body?.records);
       res.status(200).json(result);
+    }),
+
+    sendHodReport: asyncHandler(async (req, res) => {
+      const payload = req.method === 'GET' ? req.query : req.body;
+      const result = await service.sendHodReport(payload);
+      res.status(200).json(result);
     })
   };
 }

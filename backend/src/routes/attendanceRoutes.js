@@ -9,6 +9,8 @@ export function createAttendanceRouter(attendanceService) {
   router.post('/scan', controller.scanAttendance);
   router.patch('/', controller.toggleAttendance);
   router.post('/sync', controller.syncAttendance);
+  router.get('/send-hod', controller.sendHodReport);
+  router.post('/send-hod', controller.sendHodReport);
 
   return router;
 }

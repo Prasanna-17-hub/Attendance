@@ -135,7 +135,23 @@ function createInMemoryState() {
     services: {
       healthService: createHealthService(dbMock),
       studentService: createStudentService(studentRepo),
-      attendanceService: createAttendanceService({ attendanceRepo, studentRepo })
+      attendanceService: createAttendanceService({
+        attendanceRepo,
+        studentRepo,
+        n8nConfig: { webhookUrl: null, webhookMethod: 'GET', timeoutMs: 5000 },
+        fetchImpl: async (url, init) => {
+          assert.equal(init.method, 'GET');
+          assert.equal(init.body, undefined);
+          assert.match(url, /date=2026-12-04/);
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return JSON.stringify({ message: 'Email delivered' });
+            }
+          };
+        }
+      })
     }
   };
 }
@@ -307,5 +323,22 @@ describe('Backend HTTP API integration', () => {
     });
     assert.equal(fkError.status, 404);
     assert.deepEqual(fkError.body, { error: 'Referenced student record was not found' });
+
+    const missingWebhook = await request('/api/attendance/send-hod', {
+      method: 'POST',
+      body: JSON.stringify({ date: '2026-12-04' })
+    });
+    assert.equal(missingWebhook.status, 400);
+
+    const sentHod = await request('/api/attendance/send-hod', {
+      method: 'POST',
+      body: JSON.stringify({
+        date: '2026-12-04',
+        webhookUrl: 'https://n8n.example.com/webhook/test//'
+      })
+    });
+    assert.equal(sentHod.status, 200);
+    assert.equal(sentHod.body.sent, true);
+    assert.deepEqual(sentHod.body.n8nResponse, { message: 'Email delivered' });
   });
 });

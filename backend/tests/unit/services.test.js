@@ -154,6 +154,85 @@ describe('attendanceService', () => {
     assert.equal(syncedPayload[1].checkedInAt, null);
     assert.equal(syncedPayload[0].method, 'offline-sync');
   });
+
+  it('builds Present/Absent lists and triggers n8n GET webhook by default', async () => {
+    let calledUrl = null;
+    let calledMethod = null;
+    let calledBody;
+    let calledHeaders = null;
+
+    const service = createAttendanceService({
+      studentRepo: {
+        async findAll() {
+          return [
+            { rollNumber: '2023PECCB246', name: 'Prasanna R', department: 'CSBS' },
+            { rollNumber: '2023PECB201', name: 'Aarav K', department: 'CSBS' }
+          ];
+        }
+      },
+      attendanceRepo: {
+        async findByDate() {
+          return [
+            {
+              rollNumber: '2023PECCB246',
+              status: 'Present',
+              timestamp: '2026-12-04T09:00:00.000Z',
+              method: 'barcode'
+            }
+          ];
+        }
+      },
+      n8nConfig: {
+        webhookUrl: 'https://n8n.example.com/webhook/hod-report//',
+        webhookMethod: 'GET',
+        webhookSecret: 'secret-123',
+        hodEmail: 'hod.csbs@panimalar.ac.in',
+        timeoutMs: 5000
+      },
+      fetchImpl: async (url, init) => {
+        calledUrl = url;
+        calledMethod = init.method;
+        calledBody = init.body;
+        calledHeaders = init.headers;
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({ message: 'Email delivered' });
+          }
+        };
+      }
+    });
+
+    const res = await service.sendHodReport({ date: '2026-12-04', teacherName: 'Prof. Kumar' });
+    assert.equal(res.sent, true);
+    assert.deepEqual(res.summary, { total: 2, present: 1, absent: 1, attendancePercentage: 50 });
+    assert.deepEqual(res.n8nResponse, { message: 'Email delivered' });
+    assert.equal(calledMethod, 'GET');
+    assert.equal(calledBody, undefined);
+    assert.equal(calledHeaders['x-webhook-secret'], 'secret-123');
+
+    const parsed = new URL(calledUrl);
+    assert.equal(parsed.origin + parsed.pathname, 'https://n8n.example.com/webhook/hod-report');
+    assert.equal(parsed.searchParams.get('hodEmail'), 'hod.csbs@panimalar.ac.in');
+    assert.equal(parsed.searchParams.get('present'), '1');
+    assert.equal(parsed.searchParams.get('absent'), '1');
+    assert.equal(parsed.searchParams.get('absentRolls'), '2023PECB201');
+    assert.match(parsed.searchParams.get('emailSubject'), /1\/2 Present/);
+  });
+
+  it('throws ValidationError when n8n webhook URL is missing', async () => {
+    const service = createAttendanceService({
+      studentRepo: { async findAll() { return []; } },
+      attendanceRepo: { async findByDate() { return []; } },
+      n8nConfig: { webhookUrl: null, timeoutMs: 5000 }
+    });
+
+    await assert.rejects(
+      () => service.sendHodReport({ date: '2026-12-04' }),
+      (err) => err instanceof ValidationError
+    );
+  });
 });
 
 describe('repositories transaction batching', () => {

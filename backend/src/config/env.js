@@ -95,6 +95,14 @@ export function buildEnvConfig(sourceEnv = process.env) {
         10000,
         'DB_CONNECTION_TIMEOUT_MS'
       )
+    }),
+    n8n: Object.freeze({
+      webhookUrl: sourceEnv.N8N_WEBHOOK_URL?.trim() || null,
+      webhookMethod:
+        (sourceEnv.N8N_WEBHOOK_METHOD || 'GET').trim().toUpperCase() === 'POST' ? 'POST' : 'GET',
+      webhookSecret: sourceEnv.N8N_WEBHOOK_SECRET?.trim() || null,
+      hodEmail: sourceEnv.HOD_EMAIL?.trim() || null,
+      timeoutMs: parsePositiveInt(sourceEnv.N8N_TIMEOUT_MS, 10000, 'N8N_TIMEOUT_MS')
     })
   });
 }
