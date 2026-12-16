@@ -12,12 +12,12 @@ A complete full-stack barcode/QR attendance system consisting of:
 
 1. [Prerequisites](#1-prerequisites)
 2. [Clone the Repository](#2-clone-the-repository)
-3. [Step 1 — Configure &amp; Run the Backend](#3-step-1--configure--run-the-backend)
-4. [Step 2 — Install &amp; Run the Mobile App](#4-step-2--install--run-the-mobile-app)
-5. [Step 3 — Connect the Mobile App to the Backend](#5-step-3--connect-the-mobile-app-to-the-backend)
-6. [Step 4 — Optional n8n Email Automation](#6-step-4--optional-n8n-email-automation)
+3. [Configure and Run the Backend](#3-configure-and-run-the-backend)
+4. [Install and Run the Mobile App](#4-install-and-run-the-mobile-app)
+5. [Connect the Mobile App to the Backend](#5-connect-the-mobile-app-to-the-backend)
+6. [Optional n8n Email Automation](#6-optional-n8n-email-automation)
 7. [Running Tests](#7-running-tests)
-8. [Project Structure &amp; API Reference](#8-project-structure--api-reference)
+8. [Project Structure and API Reference](#8-project-structure-and-api-reference)
 9. [Troubleshooting](#9-troubleshooting)
 10. [License](#10-license)
 
@@ -43,7 +43,7 @@ cd Attendance
 
 ---
 
-## 3. Step 1 — Configure & Run the Backend
+## 3. Configure and Run the Backend
 
 Open **Terminal 1** in `backend/`:
 
@@ -117,7 +117,7 @@ Keep **Terminal 1** running.
 
 ---
 
-## 4. Step 2 — Install & Run the Mobile App
+## 4. Install and Run the Mobile App
 
 Open **Terminal 2** in `mobile/`:
 
@@ -139,7 +139,7 @@ Available launch modes:
 
 ---
 
-## 5. Step 3 — Connect the Mobile App to the Backend
+## 5. Connect the Mobile App to the Backend
 
 By default, [`mobile/src/services/api.js`](mobile/src/services/api.js) points to `http://10.173.51.77:5000/api`. Update it to match your PC's current IP address:
 
@@ -150,18 +150,19 @@ By default, [`mobile/src/services/api.js`](mobile/src/services/api.js) points to
 
    *(Look for `IPv4 Address` under Wireless LAN adapter Wi-Fi, e.g., `192.168.1.42`.)*
 2. Connect your phone and PC to the **same Wi-Fi network**.
-3. Open the app in **Expo Go**, tap **DB Live / Set IP** in the top header, and enter:
+3. Open the app in **Expo Go**, tap **`Offline`** / **`Synced`** in the top header (or tap the offline banner) to open **Server Connection**, enter:
    ```text
    http://<YOUR_PC_IPV4>:5000/api
    ```
-4. Confirm the header status switches to connected, then:
-   - Use **Roster** to add students manually or bulk-import a CSV/Excel file.
-   - Use **Scanner** to scan student ID barcodes/QR codes (live camera, photo capture, or manual entry).
-   - Use **Summary** to toggle Present/Absent, export `.xlsx`, or trigger **Send to HOD**.
+   and tap **`Connect`**.
+4. Confirm the header pill switches to **`Synced`**, then:
+   - Open the **`Students`** tab to add students manually or bulk-import a CSV/Excel file.
+   - Open the **`Scan`** tab to scan student ID barcodes/QR codes (live camera, photo capture, or manual entry).
+   - Open the **`Attendance`** tab to toggle Present/Absent, tap **`Export .xlsx`**, or trigger **`Send to HOD`**.
 
 ---
 
-## 6. Step 4 — Optional n8n Email Automation
+## 6. Optional n8n Email Automation
 
 For automated HOD / Class Incharge emails with absentee roll numbers and a CSV attachment, follow [`n8n/README.md`](n8n/README.md) to import [`n8n/hod-attendance-report.workflow.json`](n8n/hod-attendance-report.workflow.json) and bind your NeonDB + Gmail credentials.
 
@@ -185,7 +186,7 @@ npm test
 
 ---
 
-## 8. Project Structure & API Reference
+## 8. Project Structure and API Reference
 
 ```text
 Attendance/
@@ -230,7 +231,7 @@ Attendance/
 
 - **Mobile app shows backend unreachable:**
   - Verify `http://localhost:5000/api/health` works on your PC first.
-  - Ensure your PC and phone are on the same Wi-Fi and you entered your current `ipconfig` IPv4 address (`http://<IP>:5000/api`) in **DB Live / Set IP**.
+  - Ensure your PC and phone are on the same Wi-Fi and you entered your current `ipconfig` IPv4 address (`http://<IP>:5000/api`) in the **Server Connection** modal.
   - Allow inbound TCP port `5000` in Windows Defender Firewall if private/public network rules block Express.
 - **NeonDB connection error on `npm run db:init`:**
   - Verify `DATABASE_URL` in `backend/.env` has no extra spaces and uses `?sslmode=verify-full&channel_binding=require`.
